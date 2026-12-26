@@ -8,6 +8,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: PrioridadDeInternet
 
     steps:
       - name: Descargar código
@@ -37,4 +40,4 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: PrioridadDeInternet-APK
-          path: app/build/outputs/apk/debug/PrioridadDeInternet.apk
+          path: PrioridadDeInternet/app/build/outputs/apk/debug/PrioridadDeInternet.apk
