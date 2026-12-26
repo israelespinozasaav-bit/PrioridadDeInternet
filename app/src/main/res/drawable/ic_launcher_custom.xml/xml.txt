@@ -1,0 +1,36 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://android.com"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Fondo negro obsidiana redondeado -->
+    <path
+        android:fillColor="#121417"
+        android:pathData="M24,6 L84,6 A18,18 0 0 1 102,24 L102,84 A18,18 0 0 1 84,102 L24,102 A18,18 0 0 1 6,84 L6,24 A18,18 0 0 1 24,6 Z" />
+
+    <!-- Globo de Internet (verde neón) -->
+    <path
+        android:strokeColor="#00E676"
+        android:strokeWidth="3.5"
+        android:fillColor="#00000000"
+        android:pathData="M72,36 A18,18 0 1,0 72,72 A18,18 0 1,0 72,36 Z" />
+    <path
+        android:strokeColor="#00E676"
+        android:strokeWidth="2.8"
+        android:fillColor="#00000000"
+        android:pathData="M54,54 L90,54 M72,36 L72,72 M72,36 C65,42 65,66 72,72 M72,36 C79,42 79,66 72,72" />
+
+    <!-- Cápsula del interruptor (verde neón) -->
+    <path
+        android:fillColor="#1B2E24"
+        android:strokeColor="#00E676"
+        android:strokeWidth="3.5"
+        android:pathData="M27,44 L47,44 A10,10 0 0 1 57,54 A10,10 0 0 1 47,64 L27,64 A10,10 0 0 1 17,54 A10,10 0 0 1 27,44 Z" />
+
+    <!-- Botón encendido dentro del interruptor -->
+    <path
+        android:fillColor="#00E676"
+        android:pathData="M46,48 A6,6 0 1,0 46,60 A6,6 0 1,0 46,48 Z" />
+</vector>

@@ -1,0 +1,262 @@
+package com.prioridad.internet
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.ColorStateList
+import android.graphics.Color
+import android.graphics.drawable.Drawable
+import android.net.VpnService
+import android.os.Build
+import android.os.Bundle
+import android.text.Editable
+import android.text.TextWatcher
+import android.view.LayoutInflater
+import android.view.View
+import android.view.ViewGroup
+import android.widget.*
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.appcompat.widget.SwitchCompat
+import androidx.core.content.ContextCompat
+import androidx.recyclerview.widget.LinearLayoutManager
+import androidx.recyclerview.widget.RecyclerView
+
+data class AppInfo(
+    val name: String,
+    val packageName: String,
+    val icon: Drawable,
+    var isAllowed: Boolean
+)
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var btnToggleVpn: Button
+    private lateinit var tvStatus: TextView
+    private lateinit var etSearch: EditText
+    private lateinit var adapter: AppAdapter
+
+    private val allApps = mutableListOf<AppInfo>()
+    private val filteredApps = mutableListOf<AppInfo>()
+    private val allowedSet = mutableSetOf<String>()
+
+    private val vpnPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK) {
+            startPriorityVpn()
+        } else {
+            Toast.makeText(this, "Debes aceptar el permiso VPN para bloquear el resto", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        setContentView(R.layout.activity_main)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+                != PackageManager.PERMISSION_GRANTED
+            ) {
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 200)
+            }
+        }
+
+        btnToggleVpn = findViewById(R.id.btnToggleVpn)
+        tvStatus = findViewById(R.id.tvStatus)
+        etSearch = findViewById(R.id.etSearch)
+        val btnClear = findViewById<TextView>(R.id.btnClear)
+        val recyclerView = findViewById<RecyclerView>(R.id.recyclerApps)
+
+        loadSavedSelection()
+        loadInstalledApps()
+
+        adapter = AppAdapter(filteredApps) { app, isChecked ->
+            app.isAllowed = isChecked
+            if (isChecked) allowedSet.add(app.packageName) else allowedSet.remove(app.packageName)
+            saveSelection()
+            updateButtonAndStatus()
+
+            if (PriorityVpnService.isRunning) {
+                startPriorityVpn()
+            }
+        }
+
+        recyclerView.layoutManager = LinearLayoutManager(this)
+        recyclerView.adapter = adapter
+
+        etSearch.addTextChangedListener(object : TextWatcher {
+            override fun afterTextChanged(s: Editable?) = filterApps(s?.toString() ?: "")
+            override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+            override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {}
+        })
+
+        btnClear.setOnClickListener {
+            allowedSet.clear()
+            allApps.forEach { it.isAllowed = false }
+            saveSelection()
+            filterApps(etSearch.text.toString())
+            updateButtonAndStatus()
+            if (PriorityVpnService.isRunning) {
+                startPriorityVpn()
+            }
+        }
+
+        btnToggleVpn.setOnClickListener {
+            if (PriorityVpnService.isRunning) {
+                stopPriorityVpn()
+            } else {
+                prepareAndStartVpn()
+            }
+        }
+
+        updateButtonAndStatus()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        updateButtonAndStatus()
+    }
+
+    private fun loadSavedSelection() {
+        val prefs = getSharedPreferences("prioridad_prefs", Context.MODE_PRIVATE)
+        val saved = prefs.getStringSet("allowed_packages", emptySet()) ?: emptySet()
+        allowedSet.clear()
+        allowedSet.addAll(saved)
+    }
+
+    private fun saveSelection() {
+        val prefs = getSharedPreferences("prioridad_prefs", Context.MODE_PRIVATE)
+        prefs.edit().putStringSet("allowed_packages", allowedSet).apply()
+    }
+
+    private fun loadInstalledApps() {
+        val pm = packageManager
+        val packages = pm.getInstalledApplications(PackageManager.GET_META_DATA)
+        allApps.clear()
+
+        for (appInfo in packages) {
+            if (appInfo.packageName == packageName) continue
+            if (pm.getLaunchIntentForPackage(appInfo.packageName) != null) {
+                val label = pm.getApplicationLabel(appInfo).toString()
+                val icon = pm.getApplicationIcon(appInfo)
+                val allowed = allowedSet.contains(appInfo.packageName)
+                allApps.add(AppInfo(label, appInfo.packageName, icon, allowed))
+            }
+        }
+
+        allApps.sortWith(compareByDescending<AppInfo> { it.isAllowed }.thenBy { it.name.lowercase() })
+        filterApps("")
+    }
+
+    private fun filterApps(query: String) {
+        val q = query.trim().lowercase()
+        filteredApps.clear()
+        val matching = if (q.isEmpty()) {
+            allApps
+        } else {
+            allApps.filter { it.name.lowercase().contains(q) }
+        }
+        filteredApps.addAll(matching.sortedWith(compareByDescending<AppInfo> { it.isAllowed }.thenBy { it.name.lowercase() }))
+        adapter.notifyDataSetChanged()
+    }
+
+    private fun prepareAndStartVpn() {
+        val intent = VpnService.prepare(this)
+        if (intent != null) {
+            vpnPermissionLauncher.launch(intent)
+        } else {
+            startPriorityVpn()
+        }
+    }
+
+    private fun startPriorityVpn() {
+        val intent = Intent(this, PriorityVpnService::class.java).apply {
+            action = PriorityVpnService.ACTION_START
+            putStringArrayListExtra(PriorityVpnService.EXTRA_ALLOWED_APPS, ArrayList(allowedSet))
+        }
+        ContextCompat.startForegroundService(this, intent)
+        PriorityVpnService.isRunning = true
+        updateButtonAndStatus()
+    }
+
+    private fun stopPriorityVpn() {
+        val intent = Intent(this, PriorityVpnService::class.java).apply {
+            action = PriorityVpnService.ACTION_STOP
+        }
+        startService(intent)
+        PriorityVpnService.isRunning = false
+        updateButtonAndStatus()
+    }
+
+    private fun updateButtonAndStatus() {
+        val count = allowedSet.size
+        if (PriorityVpnService.isRunning) {
+            btnToggleVpn.text = "DETENER PRIORIDAD ($count apps activas)"
+            btnToggleVpn.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#FF5252"))
+            btnToggleVpn.setTextColor(Color.WHITE)
+            tvStatus.text = "Estado: ACTIVO • $count app(s) con conexión"
+            tvStatus.setTextColor(Color.parseColor("#00E676"))
+        } else {
+            btnToggleVpn.text = "ACTIVAR PRIORIDAD ($count apps)"
+            btnToggleVpn.backgroundTintList = ColorStateList.valueOf(Color.parseColor("#00E676"))
+            btnToggleVpn.setTextColor(Color.parseColor("#0A0E12"))
+            tvStatus.text = "Estado: Detenido • $count app(s) seleccionadas"
+            tvStatus.setTextColor(Color.parseColor("#A0AAB8"))
+        }
+    }
+
+    inner class AppAdapter(
+        private val items: List<AppInfo>,
+        private val onToggle: (AppInfo, Boolean) -> Unit
+    ) : RecyclerView.Adapter<AppAdapter.ViewHolder>() {
+
+        inner class ViewHolder(view: View) : RecyclerView.ViewHolder(view) {
+            val ivIcon: ImageView = view.findViewById(R.id.ivAppIcon)
+            val tvName: TextView = view.findViewById(R.id.tvAppName)
+            val tvState: TextView = view.findViewById(R.id.tvAppState)
+            val switchAllow: SwitchCompat = view.findViewById(R.id.switchAllow)
+        }
+
+        override fun onCreateViewHolder(parent: ViewGroup, viewType: Int): ViewHolder {
+            val view = LayoutInflater.from(parent.context).inflate(R.layout.item_app, parent, false)
+            return ViewHolder(view)
+        }
+
+        override fun onBindViewHolder(holder: ViewHolder, position: Int) {
+            val item = items[position]
+            holder.ivIcon.setImageDrawable(item.icon)
+            holder.tvName.text = item.name
+
+            holder.switchAllow.setOnCheckedChangeListener(null)
+            holder.switchAllow.isChecked = item.isAllowed
+            holder.switchAllow.thumbTintList = ColorStateList.valueOf(
+                if (item.isAllowed) Color.parseColor("#00E676") else Color.parseColor("#8A94A6")
+            )
+
+            holder.tvState.text = if (item.isAllowed) "Conexión permitida" else "Bloqueada al activar"
+            holder.tvState.setTextColor(
+                if (item.isAllowed) Color.parseColor("#00E676") else Color.parseColor("#7D8594")
+            )
+
+            holder.switchAllow.setOnCheckedChangeListener { _, isChecked ->
+                onToggle(item, isChecked)
+                holder.tvState.text = if (isChecked) "Conexión permitida" else "Bloqueada al activar"
+                holder.tvState.setTextColor(
+                    if (isChecked) Color.parseColor("#00E676") else Color.parseColor("#7D8594")
+                )
+                holder.switchAllow.thumbTintList = ColorStateList.valueOf(
+                    if (isChecked) Color.parseColor("#00E676") else Color.parseColor("#8A94A6")
+                )
+            }
+
+            holder.itemView.setOnClickListener {
+                holder.switchAllow.isChecked = !holder.switchAllow.isChecked
+            }
+        }
+
+        override fun getItemCount(): Int = items.size
+    }
+}
